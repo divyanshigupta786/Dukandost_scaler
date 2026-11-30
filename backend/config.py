@@ -1,19 +1,21 @@
 from pydantic_settings import BaseSettings
 from typing import Optional
+import os
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "DukaanDost API"
     VERSION: str = "1.0.0"
     
     # Database
-    DATABASE_URL: Optional[str] = None # If Supabase postgres URL is provided
+    DATABASE_URL: Optional[str] = None
     SUPABASE_URL: Optional[str] = None
     SUPABASE_KEY: Optional[str] = None
-    SQLITE_PATH: str = "dukaandost.db"
+    # /tmp is writable on Render free tier & Vercel serverless
+    SQLITE_PATH: str = os.environ.get("SQLITE_PATH", "dukaandost.db")
     
     # AI & Speech APIs
     GEMINI_API_KEY: Optional[str] = None
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-2.0-flash"
     SARVAM_API_KEY: Optional[str] = None
     
     # Environment

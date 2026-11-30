@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: dukaandost-backend
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: DEMO_SHOP_ID
+        value: shop_kirana_001
+      - key: GEMINI_MODEL
+        value: gemini-2.0-flash
+      - key: SQLITE_PATH
+        value: /tmp/dukaandost.db
+      - key: ENV
+        value: production
+      - key: GEMINI_API_KEY
+        sync: false       # Set this manually in Render dashboard
+      - key: SARVAM_API_KEY
+        sync: false       # Optional - set in Render dashboard

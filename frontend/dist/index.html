@@ -89,6 +89,12 @@
     // CONSTANTS
     // =========================================================================
     const SHOP_ID = "shop_kirana_001";
+
+    // Auto-detect backend URL:
+    // - On Vercel: use the RAILWAY backend URL stored in window.BACKEND_URL
+    // - Locally: use relative URLs (same origin, proxy handles it)
+    const BACKEND_URL = window.DUKAANDOST_BACKEND_URL || "";
+    const api = (path) => `${BACKEND_URL}${path}`;
     const DAYS_HI = ["Ravi", "Som", "Mangal", "Budh", "Guru", "Shukra", "Sani"];
 
     // =========================================================================
