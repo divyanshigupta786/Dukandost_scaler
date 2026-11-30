@@ -10,8 +10,11 @@ class Settings(BaseSettings):
     DATABASE_URL: Optional[str] = None
     SUPABASE_URL: Optional[str] = None
     SUPABASE_KEY: Optional[str] = None
-    # /tmp is writable on Render free tier & Vercel serverless
-    SQLITE_PATH: str = os.environ.get("SQLITE_PATH", "dukaandost.db")
+    # /tmp is writable on Vercel serverless & Render free tier
+    SQLITE_PATH: str = os.environ.get(
+        "SQLITE_PATH",
+        "/tmp/dukaandost.db" if os.environ.get("VERCEL") else "dukaandost.db"
+    )
     
     # AI & Speech APIs
     GEMINI_API_KEY: Optional[str] = None
