@@ -6,11 +6,11 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "https://dukaandost-backend.onrender.com/api/$1"
+      "destination": "https://dukandost-scaler.onrender.com/api/$1"
     },
     {
       "source": "/health",
-      "destination": "https://dukaandost-backend.onrender.com/health"
+      "destination": "https://dukandost-scaler.onrender.com/health"
     },
     {
       "source": "/pwa/(.*)",
