@@ -1,0 +1,1331 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1B4D3E">
+  <meta name="description" content="DukaanDost - Voice-first AI Business Assistant for Indian Shopkeepers">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="DukaanDost">
+  <link rel="manifest" href="/pwa/manifest.json">
+  <link rel="apple-touch-icon" href="/pwa/icon-192.png">
+  <title>DukaanDost - Bolo apni dukaan se, sambhalo apna business</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React 18 CDN -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <!-- Babel Standalone for JSX rendering -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    * { -webkit-tap-highlight-color: transparent; }
+    body {
+      background-color: #FAF8F5;
+      color: #1F2937;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      overscroll-behavior-y: contain;
+    }
+    @keyframes mic-pulse {
+      0% { box-shadow: 0 0 0 0 rgba(27, 77, 62, 0.6); }
+      70% { box-shadow: 0 0 0 25px rgba(27, 77, 62, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(27, 77, 62, 0); }
+    }
+    @keyframes listening-wave {
+      0%, 100% { height: 10px; }
+      50% { height: 35px; }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes slideUp {
+      from { opacity: 0; transform: translateY(20px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-mic-pulse { animation: mic-pulse 2s infinite cubic-bezier(0.66, 0, 0, 1); }
+    .wave-bar-1 { animation: listening-wave 0.8s ease-in-out infinite; }
+    .wave-bar-2 { animation: listening-wave 0.8s ease-in-out infinite 0.2s; }
+    .wave-bar-3 { animation: listening-wave 0.8s ease-in-out infinite 0.4s; }
+    .wave-bar-4 { animation: listening-wave 0.8s ease-in-out infinite 0.1s; }
+    .wave-bar-5 { animation: listening-wave 0.8s ease-in-out infinite 0.3s; }
+    .animate-fade-in { animation: fadeIn 0.3s ease-out forwards; }
+    .animate-slide-up { animation: slideUp 0.4s ease-out forwards; }
+    /* Bar chart */
+    .bar-fill { transition: height 0.8s cubic-bezier(0.34, 1.56, 0.64, 1); }
+    /* Modal */
+    .modal-backdrop { backdrop-filter: blur(4px); }
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 4px; }
+    /* Bottom nav safe area */
+    .bottom-nav { padding-bottom: env(safe-area-inset-bottom, 0px); }
+    /* Spinner */
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner { animation: spin 1s linear infinite; }
+    /* Toast */
+    @keyframes toast-in {
+      from { opacity: 0; transform: translateY(-16px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .toast { animation: toast-in 0.3s ease-out; }
+    /* PWA install banner */
+    @keyframes banner-in {
+      from { opacity: 0; transform: translateY(16px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .pwa-banner { animation: banner-in 0.4s ease-out; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useCallback } = React;
+
+    // =========================================================================
+    // CONSTANTS
+    // =========================================================================
+    const SHOP_ID = "shop_kirana_001";
+    const DAYS_HI = ["Ravi", "Som", "Mangal", "Budh", "Guru", "Shukra", "Sani"];
+
+    // =========================================================================
+    // UTILITY HELPERS
+    // =========================================================================
+    const fmt = (n) => Number(n || 0).toLocaleString("en-IN");
+    const fmtDate = (s) => new Date(s).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+    const fmtTime = (s) => new Date(s).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+    function Toast({ msg, type, onClose }) {
+      useEffect(() => { const t = setTimeout(onClose, 3000); return () => clearTimeout(t); }, []);
+      const colors = { success: "bg-emerald-700", error: "bg-red-600", info: "bg-stone-700" };
+      return (
+        <div className={`toast fixed top-4 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-2xl text-white text-sm font-semibold shadow-2xl flex items-center gap-2 ${colors[type] || colors.info}`}>
+          {type === "success" ? "✅" : type === "error" ? "❌" : "ℹ️"} {msg}
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // WEEKLY CHART COMPONENT (pure canvas-based, no library needed)
+    // =========================================================================
+    function WeeklyBarChart({ transactions }) {
+      const canvasRef = useRef(null);
+
+      useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        const W = canvas.offsetWidth;
+        const H = canvas.offsetHeight;
+        canvas.width = W * window.devicePixelRatio;
+        canvas.height = H * window.devicePixelRatio;
+        ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+
+        // Build last 7 days buckets
+        const today = new Date();
+        const days = Array.from({ length: 7 }, (_, i) => {
+          const d = new Date(today);
+          d.setDate(today.getDate() - (6 - i));
+          return { label: DAYS_HI[d.getDay()], date: d.toISOString().slice(0, 10), sales: 0, expenses: 0 };
+        });
+
+        transactions.forEach(tx => {
+          const txDate = tx.created_at ? tx.created_at.slice(0, 10) : "";
+          const bucket = days.find(d => d.date === txDate);
+          if (!bucket) return;
+          if (tx.type === "sale") bucket.sales += Number(tx.amount || 0);
+          else if (tx.type === "expense") bucket.expenses += Number(tx.amount || 0);
+        });
+
+        const maxVal = Math.max(...days.map(d => Math.max(d.sales, d.expenses)), 100);
+        const PAD = { top: 24, bottom: 44, left: 12, right: 12 };
+        const chartW = W - PAD.left - PAD.right;
+        const chartH = H - PAD.top - PAD.bottom;
+        const groupW = chartW / 7;
+        const barW = Math.min(groupW * 0.32, 20);
+
+        ctx.clearRect(0, 0, W, H);
+
+        // Grid lines
+        [0.25, 0.5, 0.75, 1].forEach(frac => {
+          const y = PAD.top + chartH - chartH * frac;
+          ctx.strokeStyle = "#e7e5e4";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(PAD.left, y);
+          ctx.lineTo(W - PAD.right, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = "#a8a29e";
+          ctx.font = `${Math.max(9, 10)}px system-ui`;
+          ctx.textAlign = "right";
+          ctx.fillText("₹" + fmt(Math.round(maxVal * frac)), PAD.left + 36, y + 3);
+        });
+
+        // Bars
+        days.forEach((day, i) => {
+          const cx = PAD.left + i * groupW + groupW / 2;
+          const isToday = i === 6;
+
+          // Sales bar
+          const sh = (day.sales / maxVal) * chartH;
+          const sx = cx - barW - 2;
+          const sy = PAD.top + chartH - sh;
+          ctx.fillStyle = isToday ? "#1B4D3E" : "#4ade80";
+          ctx.beginPath();
+          ctx.roundRect(sx, sy, barW, sh, [4, 4, 0, 0]);
+          ctx.fill();
+
+          // Expenses bar
+          const eh = (day.expenses / maxVal) * chartH;
+          const ex = cx + 2;
+          const ey = PAD.top + chartH - eh;
+          ctx.fillStyle = isToday ? "#b91c1c" : "#fca5a5";
+          ctx.beginPath();
+          ctx.roundRect(ex, ey, barW, eh, [4, 4, 0, 0]);
+          ctx.fill();
+
+          // Value labels above bars (only if > 0)
+          ctx.font = `bold ${Math.max(8, 9)}px system-ui`;
+          ctx.textAlign = "center";
+          if (day.sales > 0) {
+            ctx.fillStyle = "#166534";
+            ctx.fillText("₹" + (day.sales >= 1000 ? (day.sales/1000).toFixed(1)+"k" : day.sales), sx + barW/2, sy - 3);
+          }
+          if (day.expenses > 0) {
+            ctx.fillStyle = "#991b1b";
+            ctx.fillText("₹" + (day.expenses >= 1000 ? (day.expenses/1000).toFixed(1)+"k" : day.expenses), ex + barW/2, ey - 3);
+          }
+
+          // Day label
+          ctx.fillStyle = isToday ? "#1B4D3E" : "#78716c";
+          ctx.font = `${isToday ? "bold" : "normal"} ${Math.max(10, 11)}px system-ui`;
+          ctx.textAlign = "center";
+          ctx.fillText(isToday ? "Aaj" : day.label, cx, H - PAD.bottom + 16);
+        });
+
+        // Legend
+        const ly = H - 8;
+        ctx.fillStyle = "#4ade80"; ctx.fillRect(W/2 - 60, ly - 8, 10, 8);
+        ctx.fillStyle = "#78716c"; ctx.font = "10px system-ui"; ctx.textAlign = "left";
+        ctx.fillText("Bikri", W/2 - 48, ly);
+        ctx.fillStyle = "#fca5a5"; ctx.fillRect(W/2 + 10, ly - 8, 10, 8);
+        ctx.fillText("Kharcha", W/2 + 22, ly);
+
+      }, [transactions]);
+
+      return (
+        <div className="relative w-full" style={{ height: 220 }}>
+          <canvas ref={canvasRef} style={{ width: "100%", height: "100%" }} />
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // EDIT TRANSACTION MODAL
+    // =========================================================================
+    function EditTransactionModal({ tx, onSave, onClose }) {
+      const [amount, setAmount] = useState(String(tx.amount || ""));
+      const [desc, setDesc] = useState(tx.description || "");
+      const [saving, setSaving] = useState(false);
+
+      const handleSave = async () => {
+        const amt = parseFloat(amount);
+        if (isNaN(amt) || amt <= 0) { alert("Sahi rakam dalein (₹ mein)"); return; }
+        setSaving(true);
+        try {
+          const res = await fetch(`/api/transactions/${tx.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ amount: amt, description: desc, shop_id: SHOP_ID })
+          });
+          if (res.ok) onSave();
+          else { const e = await res.json(); alert(e.detail || "Save nahi hua"); }
+        } catch (e) {
+          alert("Network error. Dobara koshish karein.");
+        }
+        setSaving(false);
+      };
+
+      return (
+        <div className="modal-backdrop fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center p-4" onClick={onClose}>
+          <div className="animate-slide-up bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-lg font-bold text-stone-900">✏️ Transaction Sudharein</h3>
+              <button onClick={onClose} className="text-stone-400 hover:text-stone-700 text-2xl leading-none">×</button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-stone-500 uppercase mb-1 block">Type</label>
+                <div className="bg-stone-100 rounded-xl px-3 py-2 text-sm font-semibold text-stone-700">{tx.type} — {tx.customer_name || tx.product_name || "—"}</div>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-stone-500 uppercase mb-1 block">Rakam (₹)</label>
+                <input
+                  type="number"
+                  value={amount}
+                  onChange={e => setAmount(e.target.value)}
+                  className="w-full border-2 border-stone-200 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-lg font-bold outline-none"
+                  placeholder="₹ 0"
+                  inputMode="numeric"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-stone-500 uppercase mb-1 block">Note / Description</label>
+                <input
+                  type="text"
+                  value={desc}
+                  onChange={e => setDesc(e.target.value)}
+                  className="w-full border-2 border-stone-200 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-sm outline-none"
+                  placeholder="Koi note likhein..."
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-3 mt-6">
+              <button
+                onClick={onClose}
+                className="flex-1 py-3 rounded-2xl border-2 border-stone-200 text-stone-700 font-semibold text-sm hover:bg-stone-50"
+              >
+                Rahu Do
+              </button>
+              <button
+                onClick={handleSave}
+                disabled={saving}
+                className="flex-2 flex-1 py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm disabled:opacity-60 flex items-center justify-center gap-2"
+              >
+                {saving ? <span className="spinner w-4 h-4 border-2 border-white border-t-transparent rounded-full inline-block" /> : null}
+                {saving ? "Save ho raha..." : "✅ Save Karein"}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // PWA INSTALL BANNER
+    // =========================================================================
+    function PWAInstallBanner({ onDismiss }) {
+      const [deferredPrompt, setDeferredPrompt] = useState(null);
+      const [show, setShow] = useState(false);
+
+      useEffect(() => {
+        const handler = (e) => { e.preventDefault(); setDeferredPrompt(e); setShow(true); };
+        window.addEventListener("beforeinstallprompt", handler);
+        return () => window.removeEventListener("beforeinstallprompt", handler);
+      }, []);
+
+      if (!show) return null;
+
+      const install = async () => {
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        const { outcome } = await deferredPrompt.userChoice;
+        setShow(false);
+        setDeferredPrompt(null);
+        if (outcome === "accepted") onDismiss("App install ho gayi! 🎉");
+      };
+
+      return (
+        <div className="pwa-banner fixed bottom-20 left-4 right-4 z-40 bg-[#1B4D3E] text-white rounded-2xl p-4 shadow-2xl flex items-center gap-3">
+          <span className="text-3xl">🏪</span>
+          <div className="flex-1">
+            <div className="font-bold text-sm">DukaanDost Install Karein!</div>
+            <div className="text-xs text-emerald-200">Phone pe app jaisi experience paayen</div>
+          </div>
+          <button onClick={install} className="bg-amber-400 text-stone-900 font-bold text-xs px-3 py-2 rounded-xl">Install</button>
+          <button onClick={() => setShow(false)} className="text-emerald-300 text-xl leading-none ml-1">×</button>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // MAIN APP
+    // =========================================================================
+    function DukaanDostApp() {
+      const [activeTab, setActiveTab] = useState("home");
+      const [preferredLang, setPreferredLang] = useState("hinglish");
+      const [voiceState, setVoiceState] = useState("idle");
+      const [transcript, setTranscript] = useState("");
+      const [spokenFeedback, setSpokenFeedback] = useState("");
+      const [isMuted, setIsMuted] = useState(false);
+      const [pendingTransactions, setPendingTransactions] = useState([]);
+      const [lastQueryAnswer, setLastQueryAnswer] = useState(null);
+      const [errorMessage, setErrorMessage] = useState("");
+      const [textInput, setTextInput] = useState("");
+
+      const [metrics, setMetrics] = useState({
+        today_sales: 0, today_expenses: 0, total_udhaar: 0,
+        total_transactions: 0, estimated_profit: 0,
+        low_stock_count: 0, low_stock_items: [], recent_activity: []
+      });
+      const [transactions, setTransactions] = useState([]);
+      const [customers, setCustomers] = useState([]);
+      const [inventory, setInventory] = useState([]);
+      const [selectedCustomer, setSelectedCustomer] = useState(null);
+      const [customerLedger, setCustomerLedger] = useState([]);
+      const [isRefreshing, setIsRefreshing] = useState(false);
+      const [editingTx, setEditingTx] = useState(null);
+      const [toast, setToast] = useState(null);
+      const [txFilter, setTxFilter] = useState("all");
+      const [txSearch, setTxSearch] = useState("");
+
+      const recognitionRef = useRef(null);
+      const synthRef = useRef(null);
+      const transcriptRef = useRef("");
+
+      const showToast = (msg, type = "success") => setToast({ msg, type, id: Date.now() });
+
+      useEffect(() => {
+        handleRefreshAll();
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+          synthRef.current = window.speechSynthesis;
+          // Pre-load voices
+          window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+          window.speechSynthesis.getVoices();
+        }
+      }, []);
+
+      const handleRefreshAll = async () => {
+        setIsRefreshing(true);
+        try {
+          const [mRes, tRes, cRes, iRes] = await Promise.all([
+            fetch("/api/dashboard/metrics"),
+            fetch("/api/transactions?limit=100"),
+            fetch("/api/customers"),
+            fetch("/api/inventory")
+          ]);
+          if (mRes.ok) setMetrics(await mRes.json());
+          if (tRes.ok) setTransactions(await tRes.json());
+          if (cRes.ok) setCustomers(await cRes.json());
+          if (iRes.ok) setInventory(await iRes.json());
+        } catch (e) {
+          console.error("Fetch failed", e);
+        }
+        setIsRefreshing(false);
+      };
+
+      const speakResponse = useCallback((text) => {
+        if (isMuted || !text) return;
+        try {
+          if (synthRef.current) {
+            synthRef.current.cancel();
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.rate = 0.92;
+            utterance.pitch = 1.08;
+            utterance.volume = 1.0;
+
+            const voices = synthRef.current.getVoices();
+            const naturalIndianVoice = voices.find(v =>
+              v.name.includes("Google हिन्दी") ||
+              v.name.includes("Google Hindi") ||
+              v.name.includes("Kalpana") ||
+              v.name.includes("Hemant") ||
+              v.name.includes("Neerja") ||
+              v.name.includes("Swara") ||
+              v.name.includes("Madhur") ||
+              v.lang === "hi-IN" ||
+              v.lang.startsWith("hi") ||
+              v.name.includes("India") ||
+              v.lang === "en-IN"
+            );
+            if (naturalIndianVoice) utterance.voice = naturalIndianVoice;
+            synthRef.current.speak(utterance);
+          }
+        } catch (e) {
+          console.warn("TTS Error", e);
+        }
+      }, [isMuted]);
+
+      const startListening = () => {
+        setErrorMessage("");
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+          setErrorMessage("Browser Speech Recognition nahi mila. Kripya neeche likhein.");
+          return;
+        }
+        try {
+          if (recognitionRef.current) recognitionRef.current.abort();
+          const rec = new SpeechRecognition();
+          rec.continuous = false;
+          rec.interimResults = true;
+          rec.lang = preferredLang === "en" ? "en-IN" : "hi-IN";
+
+          rec.onstart = () => { setVoiceState("listening"); setTranscript(""); transcriptRef.current = ""; };
+          rec.onresult = (e) => {
+            let str = "";
+            for (let i = 0; i < e.results.length; i++) str += e.results[i][0].transcript;
+            setTranscript(str);
+            transcriptRef.current = str;
+          };
+          rec.onerror = (e) => {
+            if (e.error !== "no-speech") {
+              setVoiceState("error");
+              setErrorMessage(`Awaaz sunne me dikkat: ${e.error}`);
+            } else {
+              setVoiceState(pendingTransactions.length > 0 ? "confirming" : "idle");
+            }
+          };
+          rec.onend = () => {
+            if (transcriptRef.current.trim()) processCommand(transcriptRef.current);
+            else setVoiceState(pendingTransactions.length > 0 ? "confirming" : "idle");
+          };
+          recognitionRef.current = rec;
+          rec.start();
+        } catch (err) {
+          setVoiceState("error");
+          setErrorMessage("Microphone access shuru nahi ho paya.");
+        }
+      };
+
+      const stopListening = () => { if (recognitionRef.current) recognitionRef.current.stop(); };
+
+      const processCommand = async (textToProcess) => {
+        setVoiceState("processing");
+        try {
+          const res = await fetch("/api/voice/process-text", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: textToProcess,
+              context: { pending_count: pendingTransactions.length, pending: pendingTransactions }
+            })
+          });
+          if (!res.ok) throw new Error("Server error");
+          const result = await res.json();
+
+          const isConfirm = result.transactions?.some(t => t.intent === "voice_confirmation");
+          if (isConfirm && pendingTransactions.length > 0) { await executeConfirmation(pendingTransactions); return; }
+
+          const isCorrection = result.transactions?.some(t => t.intent === "voice_correction");
+          if (isCorrection && pendingTransactions.length > 0) {
+            const corrAmt = result.transactions[0].amount;
+            if (corrAmt) {
+              const updated = pendingTransactions.map(pt => ({
+                ...pt, amount: corrAmt,
+                description: `${pt.description || "Transaction"} (Sudhaara: ₹${corrAmt})`
+              }));
+              setPendingTransactions(updated);
+              setSpokenFeedback(result.spoken_feedback);
+              setVoiceState("confirming");
+              speakResponse(result.spoken_feedback);
+              return;
+            }
+          }
+
+          if (result.is_query) {
+            setVoiceState("success");
+            setLastQueryAnswer(result.query_answer || result.spoken_feedback);
+            setSpokenFeedback(result.spoken_feedback);
+            speakResponse(result.spoken_feedback);
+            return;
+          }
+
+          const validTxs = (result.transactions || []).filter(t => t.intent !== "unknown" && t.intent !== "voice_confirmation");
+          if (validTxs.length > 0) {
+            setPendingTransactions(validTxs);
+            setSpokenFeedback(result.spoken_feedback);
+            setVoiceState("confirming");
+            speakResponse(result.spoken_feedback);
+          } else {
+            setVoiceState("error");
+            setSpokenFeedback(result.spoken_feedback || "Kripya dobara boliye.");
+            speakResponse(result.spoken_feedback || "Kripya dobara boliye.");
+          }
+        } catch (err) {
+          setVoiceState("error");
+          setErrorMessage("AI processing me samasya aayi. Dobara koshish karein.");
+        }
+      };
+
+      const executeConfirmation = async (txList) => {
+        setVoiceState("processing");
+        try {
+          const res = await fetch("/api/transactions/confirm", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "confirm", pending_transactions: txList, shop_id: SHOP_ID })
+          });
+          const data = await res.json();
+          setVoiceState("success");
+          setPendingTransactions([]);
+          setSpokenFeedback(data.spoken_feedback);
+          speakResponse(data.spoken_feedback);
+          showToast("Transaction save ho gaya! ✅");
+          await handleRefreshAll();
+        } catch (e) {
+          setVoiceState("error");
+          setErrorMessage("Save karne me samasya aayi.");
+        }
+      };
+
+      const handleDeleteTx = async (txId) => {
+        if (!confirm("Ye transaction delete karna chahte hain?")) return;
+        try {
+          const res = await fetch(`/api/transactions/${txId}?shop_id=${SHOP_ID}`, { method: "DELETE" });
+          if (res.ok) { showToast("Transaction delete ho gaya", "info"); await handleRefreshAll(); }
+          else showToast("Delete nahi hua", "error");
+        } catch (e) { showToast("Network error", "error"); }
+      };
+
+      const handleEditSaved = async () => {
+        setEditingTx(null);
+        showToast("Transaction update ho gaya! ✅");
+        await handleRefreshAll();
+      };
+
+      const handleResetDemoData = async () => {
+        if (!confirm("Demo data reset karna chahte hain? Sabhi entries hata di jaayengi.")) return;
+        try {
+          await fetch("/api/system/reset-demo", { method: "POST" });
+          speakResponse("Demo data reset ho gaya hai.");
+          showToast("Demo data reset!", "info");
+          handleRefreshAll();
+        } catch (e) {}
+      };
+
+      const loadCustomerLedger = async (cust) => {
+        setSelectedCustomer(cust);
+        try {
+          const res = await fetch(`/api/customers/${cust.id}/ledger`);
+          if (res.ok) setCustomerLedger(await res.json());
+        } catch (e) {}
+      };
+
+      // ---- Filtered transactions ----
+      const filteredTxs = transactions.filter(tx => {
+        const matchType = txFilter === "all" || tx.type === txFilter;
+        const matchSearch = !txSearch || (tx.customer_name || tx.product_name || tx.description || "").toLowerCase().includes(txSearch.toLowerCase());
+        return matchType && matchSearch;
+      });
+
+      // ---- Low stock count ----
+      const lowStockCount = inventory.filter(i => i.stock_quantity <= i.min_stock_threshold).length;
+
+      // =========================================================================
+      // RENDER
+      // =========================================================================
+      return (
+        <div className="flex flex-col min-h-screen bg-[#FAF8F5] text-stone-800">
+
+          {/* Toast */}
+          {toast && <Toast key={toast.id} msg={toast.msg} type={toast.type} onClose={() => setToast(null)} />}
+
+          {/* PWA Install */}
+          <PWAInstallBanner onDismiss={(m) => showToast(m)} />
+
+          {/* Edit Modal */}
+          {editingTx && <EditTransactionModal tx={editingTx} onSave={handleEditSaved} onClose={() => setEditingTx(null)} />}
+
+          {/* ===== HEADER ===== */}
+          <header className="sticky top-0 z-40 bg-[#1B4D3E] text-white shadow-md">
+            <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-800 flex items-center justify-center text-xl shadow-inner border border-emerald-700">🏪</div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h1 className="font-bold text-lg leading-tight tracking-tight">DukaanDost</h1>
+                    <span className="bg-amber-400 text-stone-900 text-xs font-semibold px-2 py-0.5 rounded-full">Kirana AI</span>
+                  </div>
+                  <p className="text-xs text-emerald-200">Bolo apni dukaan se, sambhalo apna business</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={preferredLang}
+                  onChange={e => setPreferredLang(e.target.value)}
+                  className="bg-emerald-800 text-white text-xs px-2.5 py-1.5 rounded-lg border border-emerald-700"
+                >
+                  <option value="hinglish">Hinglish</option>
+                  <option value="hi">हिन्दी</option>
+                  <option value="en">English</option>
+                </select>
+                <button onClick={() => setIsMuted(!isMuted)} className="p-2 rounded-lg bg-emerald-800 hover:bg-emerald-700" title="Toggle Mute">
+                  {isMuted ? "🔇" : "🔊"}
+                </button>
+                <button onClick={handleResetDemoData} className="p-2 rounded-lg bg-emerald-800 hover:bg-emerald-700" title="Reset Demo Data">🔄</button>
+              </div>
+            </div>
+
+            {/* Nav Tabs */}
+            <div className="max-w-5xl mx-auto px-4 flex gap-1 border-t border-emerald-800/80 overflow-x-auto">
+              {[
+                { id: "home", label: "🎙️ Voice" },
+                { id: "transactions", label: "📋 Bahi-Khata" },
+                { id: "customers", label: "👥 Udhaar" },
+                { id: "inventory", label: "📦 Stock" },
+                { id: "reports", label: "📊 Reports" }
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`py-2 px-3 text-xs md:text-sm font-medium whitespace-nowrap border-b-2 transition relative ${
+                    activeTab === tab.id ? "border-amber-400 text-amber-300 bg-emerald-800/50" : "border-transparent text-emerald-100 hover:text-white"
+                  }`}
+                >
+                  {tab.label}
+                  {tab.id === "inventory" && lowStockCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 w-4 h-4 bg-red-500 text-white rounded-full text-[9px] flex items-center justify-center font-bold">{lowStockCount}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </header>
+
+          {/* ===== MAIN ===== */}
+          <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-5 pb-24 md:pb-5">
+
+            {/* ============================================================
+                TAB: HOME / VOICE ASSISTANT
+            ============================================================ */}
+            {activeTab === "home" && (
+              <div className="space-y-5 animate-fade-in">
+                {/* Voice Hero */}
+                <div className="bg-white rounded-3xl p-6 md:p-8 shadow-sm border border-stone-200 text-center relative overflow-hidden">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-semibold mb-4 border border-emerald-200">
+                    ✨ Bolo Aur Likho — Voice-First AI Kirana Assistant
+                  </div>
+
+                  <h2 className="text-xl md:text-2xl font-bold text-stone-800 mb-1">
+                    {voiceState === "listening" && "🎙️ Aapki baat sun raha hoon..."}
+                    {voiceState === "processing" && "⚙️ Samajh raha hoon..."}
+                    {voiceState === "confirming" && "⚠️ Kripya confirm karein"}
+                    {voiceState === "success" && "✅ Bahut badhiya! Kaam pura hua"}
+                    {voiceState === "error" && "❌ Kuch samasya aayi"}
+                    {voiceState === "idle" && "Mic dabayein aur apni dukaan ka kaam bolein"}
+                  </h2>
+                  <p className="text-xs md:text-sm text-stone-500 mb-6 max-w-md mx-auto">
+                    Hindi ya Hinglish me bolein jaise: "Aaj 2000 ki sale hui aur Ramesh ne 500 udhaar liye"
+                  </p>
+
+                  {/* Mic Button */}
+                  <div className="my-6 flex justify-center items-center">
+                    <button
+                      onClick={voiceState === "listening" ? stopListening : startListening}
+                      className={`w-28 h-28 md:w-32 md:h-32 rounded-full flex flex-col items-center justify-center text-white transition-all transform active:scale-95 shadow-xl ${
+                        voiceState === "listening"
+                          ? "bg-red-600 animate-mic-pulse ring-8 ring-red-200"
+                          : voiceState === "processing"
+                          ? "bg-amber-500 ring-8 ring-amber-100"
+                          : "bg-[#1B4D3E] hover:bg-[#236350] ring-8 ring-emerald-100"
+                      }`}
+                    >
+                      <span className="text-3xl mb-1">
+                        {voiceState === "processing" ? "⚙️" : voiceState === "listening" ? "🛑" : "🎙️"}
+                      </span>
+                      <span className="text-xs font-semibold uppercase tracking-wider">
+                        {voiceState === "listening" ? "Stop" : voiceState === "processing" ? "Wait..." : "Tap to Speak"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Wave Visualizer */}
+                  {voiceState === "listening" && (
+                    <div className="flex justify-center items-center gap-1.5 h-10 mb-3">
+                      <div className="w-1.5 bg-red-500 rounded-full wave-bar-1" />
+                      <div className="w-1.5 bg-red-500 rounded-full wave-bar-2" />
+                      <div className="w-1.5 bg-red-600 rounded-full wave-bar-3" />
+                      <div className="w-1.5 bg-red-500 rounded-full wave-bar-4" />
+                      <div className="w-1.5 bg-red-500 rounded-full wave-bar-5" />
+                    </div>
+                  )}
+
+                  {/* Transcript */}
+                  {transcript && (
+                    <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 max-w-lg mx-auto mb-4 text-left animate-fade-in">
+                      <div className="text-xs font-semibold text-stone-500 uppercase mb-1">Aapne bola:</div>
+                      <p className="text-base text-stone-800 font-medium italic">"{transcript}"</p>
+                    </div>
+                  )}
+
+                  {/* AI Feedback */}
+                  {spokenFeedback && (
+                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 max-w-lg mx-auto mb-4 text-left animate-fade-in">
+                      <div className="flex items-center justify-between text-xs font-semibold text-emerald-800 uppercase mb-1">
+                        <span>DukaanDost Ka Jawab:</span>
+                        <button onClick={() => speakResponse(spokenFeedback)} className="text-emerald-700 underline text-xs">Dobara Sunein 🔊</button>
+                      </div>
+                      <p className="text-base text-emerald-950 font-semibold">{spokenFeedback}</p>
+                    </div>
+                  )}
+
+                  {/* Query Answer */}
+                  {lastQueryAnswer && voiceState === "success" && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 max-w-lg mx-auto mb-4 text-left animate-fade-in">
+                      <div className="text-xs font-semibold text-amber-800 uppercase mb-1">🔍 Jankari (Result):</div>
+                      <div className="text-lg font-bold text-amber-900">{lastQueryAnswer}</div>
+                    </div>
+                  )}
+
+                  {/* Error Message */}
+                  {errorMessage && (
+                    <div className="bg-red-50 border border-red-200 rounded-2xl p-3 max-w-lg mx-auto mb-4 text-sm text-red-700 animate-fade-in">
+                      ⚠️ {errorMessage}
+                    </div>
+                  )}
+
+                  {/* Confirmation Card */}
+                  {voiceState === "confirming" && pendingTransactions.length > 0 && (
+                    <div className="bg-gradient-to-br from-amber-50 to-stone-50 border-2 border-amber-300 rounded-2xl p-5 max-w-lg mx-auto shadow-md text-left animate-slide-up">
+                      <div className="flex items-center justify-between mb-3 border-b border-amber-200 pb-2">
+                        <span className="text-xs font-bold text-amber-900">⚠️ Kripya Check Karein ({pendingTransactions.length} actions)</span>
+                        <span className="text-xs text-stone-500">Bolein "Haan save kar do"</span>
+                      </div>
+                      <div className="space-y-2 mb-4">
+                        {pendingTransactions.map((tx, idx) => (
+                          <div key={idx} className="bg-white p-3 rounded-xl border border-stone-200 flex items-center justify-between">
+                            <div>
+                              <div className="font-bold text-stone-800 text-sm">
+                                {tx.customer_name ? `Grahak: ${tx.customer_name}` : tx.product_name ? `${tx.quantity} ${tx.unit} ${tx.product_name}` : tx.intent}
+                              </div>
+                              <p className="text-xs text-stone-500">{tx.description}</p>
+                            </div>
+                            {tx.amount && <div className="text-lg font-black text-stone-900">₹{tx.amount}</div>}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => executeConfirmation(pendingTransactions)}
+                          className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2.5 px-4 rounded-xl shadow transition"
+                        >
+                          ✅ Haan, Save Kar Do
+                        </button>
+                        <button
+                          onClick={startListening}
+                          className="bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold py-2.5 px-3 rounded-xl border border-amber-300 text-xs"
+                        >
+                          🎙️ Sudharein
+                        </button>
+                        <button
+                          onClick={() => { setPendingTransactions([]); setVoiceState("idle"); }}
+                          className="bg-stone-200 hover:bg-stone-300 text-stone-700 font-semibold py-2.5 px-3 rounded-xl text-xs"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Suggestion Chips */}
+                  <div className="mt-6 pt-5 border-t border-stone-100">
+                    <p className="text-xs font-semibold text-stone-400 uppercase tracking-wider mb-2.5">Try speaking (Tap to test):</p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {[
+                        "Aaj 2000 rupaye ki sale hui aur Ramesh ne 500 rupaye udhaar liye",
+                        "Ramesh ka kitna udhaar baaki hai?",
+                        "500 rupaye ka doodh kharida",
+                        "Ramesh ne 200 rupaye wapas kar diye",
+                        "10 packet Maggi stock mein add kar do",
+                        "Kaunsa product khatam hone wala hai?",
+                        "Aaj kitni sale hui?"
+                      ].map((cmd, i) => (
+                        <button
+                          key={i}
+                          onClick={() => { setTranscript(cmd); processCommand(cmd); }}
+                          className="text-xs bg-stone-100 hover:bg-emerald-50 hover:text-emerald-800 text-stone-700 font-medium px-3 py-1.5 rounded-full border border-stone-200 transition"
+                        >
+                          💬 "{cmd}"
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Text Fallback */}
+                  <div className="mt-4 pt-4 border-t border-stone-100 max-w-lg mx-auto">
+                    <form
+                      onSubmit={e => {
+                        e.preventDefault();
+                        if (textInput.trim()) { setTranscript(textInput); processCommand(textInput); setTextInput(""); }
+                      }}
+                      className="flex gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={textInput}
+                        onChange={e => setTextInput(e.target.value)}
+                        placeholder="Mic na chale to yahan likhein..."
+                        className="flex-1 bg-stone-50 border border-stone-300 rounded-xl px-3.5 py-2 text-xs md:text-sm outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white"
+                      />
+                      <button type="submit" className="bg-emerald-700 hover:bg-emerald-800 text-white font-medium text-xs md:text-sm px-4 py-2 rounded-xl">
+                        Bhejo
+                      </button>
+                    </form>
+                  </div>
+                </div>
+
+                {/* Dashboard Metrics */}
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="font-bold text-stone-800 text-base md:text-lg">📈 Dukaan Ki Aaj Ki Halat</h3>
+                    <button onClick={handleRefreshAll} className="text-xs text-emerald-800 font-semibold flex items-center gap-1 hover:underline">
+                      {isRefreshing ? <span className="spinner w-3 h-3 border-2 border-emerald-700 border-t-transparent rounded-full inline-block" /> : "🔄"} Refresh
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+                    {[
+                      { label: "Aaj Ki Bikri", val: metrics.today_sales, color: "text-emerald-800", bg: "bg-white", border: "border-stone-200" },
+                      { label: "Aaj Ka Kharcha", val: metrics.today_expenses, color: "text-red-700", bg: "bg-white", border: "border-stone-200" },
+                      { label: "Total Udhaar Baaki", val: metrics.total_udhaar, color: "text-amber-900", bg: "bg-amber-50", border: "border-amber-200", onClick: () => setActiveTab("customers") },
+                      { label: "Anumanit Munafa", val: metrics.estimated_profit, color: "text-blue-800", bg: "bg-white", border: "border-stone-200" }
+                    ].map((m, i) => (
+                      <div key={i} onClick={m.onClick} className={`${m.bg} p-4 rounded-2xl border ${m.border} shadow-xs ${m.onClick ? "cursor-pointer hover:shadow-md transition" : ""}`}>
+                        <div className="text-xs text-stone-500 font-medium mb-1">{m.label}</div>
+                        <div className={`text-xl md:text-2xl font-black ${m.color}`}>₹{fmt(m.val)}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Low Stock Alert */}
+                {lowStockCount > 0 && (
+                  <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-center gap-3 animate-fade-in cursor-pointer" onClick={() => setActiveTab("inventory")}>
+                    <span className="text-2xl">⚠️</span>
+                    <div>
+                      <div className="font-bold text-red-800 text-sm">{lowStockCount} Product{lowStockCount > 1 ? "s" : ""} Ka Stock Khatam Hone Wala Hai!</div>
+                      <div className="text-xs text-red-600">{inventory.filter(i => i.stock_quantity <= i.min_stock_threshold).map(i => i.name).join(", ")}</div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Recent Activity */}
+                {transactions.length > 0 && (
+                  <div>
+                    <h3 className="font-bold text-stone-800 mb-3">🕐 Recent Activity</h3>
+                    <div className="space-y-2">
+                      {transactions.slice(0, 5).map(tx => (
+                        <div key={tx.id} className="bg-white rounded-2xl border border-stone-200 px-4 py-3 flex items-center justify-between shadow-xs">
+                          <div className="flex items-center gap-3">
+                            <span className="text-xl">
+                              {tx.type === "sale" ? "💰" : tx.type === "expense" ? "🛒" : tx.type === "udhaar" ? "📒" : tx.type === "repayment" ? "✅" : "📦"}
+                            </span>
+                            <div>
+                              <div className="text-sm font-semibold text-stone-800">{tx.customer_name || tx.product_name || tx.description || tx.type}</div>
+                              <div className="text-xs text-stone-400">{fmtTime(tx.created_at)}</div>
+                            </div>
+                          </div>
+                          <div className={`text-base font-black ${tx.type === "expense" ? "text-red-700" : "text-emerald-800"}`}>
+                            {tx.type === "expense" ? "-" : "+"}₹{fmt(tx.amount)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ============================================================
+                TAB: TRANSACTIONS (Bahi-Khata) with Edit + Delete + Filter
+            ============================================================ */}
+            {activeTab === "transactions" && (
+              <div className="bg-white rounded-3xl p-5 shadow-sm border border-stone-200 space-y-4 animate-fade-in">
+                <div className="flex items-center justify-between flex-wrap gap-3">
+                  <h2 className="text-xl font-bold text-stone-900">📋 Bahi-Khata</h2>
+                  <div className="flex items-center gap-2 text-xs font-semibold text-stone-500">
+                    {filteredTxs.length} entries
+                  </div>
+                </div>
+
+                {/* Filter + Search */}
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={txSearch}
+                    onChange={e => setTxSearch(e.target.value)}
+                    placeholder="Grahak ya samaan search karein..."
+                    className="flex-1 border border-stone-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <div className="flex gap-1">
+                    {[
+                      { key: "all", label: "Sab" },
+                      { key: "sale", label: "💰 Sale" },
+                      { key: "expense", label: "🛒 Kharcha" },
+                      { key: "udhaar", label: "📒 Udhaar" },
+                      { key: "repayment", label: "✅ Jama" }
+                    ].map(f => (
+                      <button
+                        key={f.key}
+                        onClick={() => setTxFilter(f.key)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${txFilter === f.key ? "bg-emerald-700 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200"}`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs md:text-sm">
+                    <thead>
+                      <tr className="bg-stone-50 border-b border-stone-200 font-semibold">
+                        <th className="p-3">Waqt</th>
+                        <th className="p-3">Type</th>
+                        <th className="p-3">Grahak / Samaan</th>
+                        <th className="p-3">Description</th>
+                        <th className="p-3 text-right">Rakam</th>
+                        <th className="p-3 text-center">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100">
+                      {filteredTxs.length === 0 && (
+                        <tr><td colSpan={6} className="p-8 text-center text-stone-400">Koi transaction nahi mila</td></tr>
+                      )}
+                      {filteredTxs.map(tx => (
+                        <tr key={tx.id} className="hover:bg-stone-50 group">
+                          <td className="p-3 text-stone-500 whitespace-nowrap">{fmtTime(tx.created_at)}</td>
+                          <td className="p-3">
+                            <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-bold ${
+                              tx.type === "sale" ? "bg-emerald-100 text-emerald-800" :
+                              tx.type === "expense" ? "bg-red-100 text-red-800" :
+                              tx.type === "udhaar" ? "bg-amber-100 text-amber-800" :
+                              "bg-blue-100 text-blue-800"
+                            }`}>
+                              {tx.type === "sale" ? "💰 Sale" : tx.type === "expense" ? "🛒 Kharcha" : tx.type === "udhaar" ? "📒 Udhaar" : tx.type === "repayment" ? "✅ Jama" : tx.type}
+                            </span>
+                          </td>
+                          <td className="p-3 font-medium">{tx.customer_name || tx.product_name || "—"}</td>
+                          <td className="p-3 text-stone-500 max-w-[180px] truncate">{tx.description || "—"}</td>
+                          <td className={`p-3 text-right font-bold ${tx.type === "expense" ? "text-red-700" : "text-emerald-800"}`}>
+                            {tx.type === "expense" ? "−" : "+"}₹{fmt(tx.amount)}
+                          </td>
+                          <td className="p-3 text-center">
+                            <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition">
+                              <button
+                                onClick={() => setEditingTx(tx)}
+                                className="p-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-xs"
+                                title="Edit"
+                              >✏️</button>
+                              <button
+                                onClick={() => handleDeleteTx(tx.id)}
+                                className="p-1.5 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg text-xs"
+                                title="Delete"
+                              >🗑️</button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Summary Footer */}
+                <div className="pt-3 border-t border-stone-100 grid grid-cols-2 md:grid-cols-4 gap-3">
+                  {[
+                    { label: "Total Bikri", val: transactions.filter(t=>t.type==="sale").reduce((s,t)=>s+Number(t.amount||0),0), color: "text-emerald-800" },
+                    { label: "Total Kharcha", val: transactions.filter(t=>t.type==="expense").reduce((s,t)=>s+Number(t.amount||0),0), color: "text-red-700" },
+                    { label: "Total Udhaar Diya", val: transactions.filter(t=>t.type==="udhaar").reduce((s,t)=>s+Number(t.amount||0),0), color: "text-amber-800" },
+                    { label: "Total Jama Mila", val: transactions.filter(t=>t.type==="repayment").reduce((s,t)=>s+Number(t.amount||0),0), color: "text-blue-800" },
+                  ].map((s, i) => (
+                    <div key={i} className="bg-stone-50 rounded-xl p-3">
+                      <div className="text-xs text-stone-500">{s.label}</div>
+                      <div className={`text-lg font-black ${s.color}`}>₹{fmt(s.val)}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================
+                TAB: CUSTOMERS / UDHAAR
+            ============================================================ */}
+            {activeTab === "customers" && (
+              <div className="space-y-4 animate-fade-in">
+                <div className="bg-white rounded-3xl p-6 shadow-sm border border-stone-200">
+                  <div className="flex justify-between items-center mb-4">
+                    <h2 className="text-xl font-bold text-stone-900">👥 Grahak Udhaar Khata</h2>
+                    <div className="text-lg font-bold text-amber-900 bg-amber-50 px-4 py-1 rounded-xl border border-amber-200">
+                      Kul: ₹{fmt(metrics.total_udhaar)}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                    {customers.map(cust => (
+                      <div
+                        key={cust.id}
+                        onClick={() => loadCustomerLedger(cust)}
+                        className={`p-4 rounded-2xl border cursor-pointer transition hover:shadow-md ${selectedCustomer?.id === cust.id ? "border-emerald-600 bg-emerald-50 shadow-md" : "border-stone-200 bg-stone-50 hover:bg-white"}`}
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="font-bold text-stone-900 text-sm">{cust.name}</div>
+                          {cust.current_balance > 0 && (
+                            <span className="text-[10px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">Udhaar Baaki</span>
+                          )}
+                        </div>
+                        {cust.phone && <div className="text-xs text-stone-400 mb-1">📞 {cust.phone}</div>}
+                        <div className="text-xs text-stone-500">Diya: ₹{fmt(cust.total_credit_given)} | Wapas: ₹{fmt(cust.total_repaid)}</div>
+                        <div className={`text-lg font-extrabold mt-1 ${cust.current_balance > 0 ? "text-amber-900" : "text-emerald-800"}`}>
+                          Baaki: ₹{fmt(cust.current_balance)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {selectedCustomer && (
+                  <div className="bg-white rounded-3xl p-6 shadow-sm border border-stone-200 animate-slide-up">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="text-lg font-bold text-stone-900">📖 {selectedCustomer.name} Ka Udhaar-Jama History</h3>
+                      <button onClick={() => setSelectedCustomer(null)} className="text-stone-400 hover:text-stone-700 text-2xl">×</button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-3 mb-4 text-center">
+                      <div className="bg-amber-50 rounded-xl p-3">
+                        <div className="text-xs text-amber-700">Total Udhaar</div>
+                        <div className="text-lg font-black text-amber-900">₹{fmt(selectedCustomer.total_credit_given)}</div>
+                      </div>
+                      <div className="bg-emerald-50 rounded-xl p-3">
+                        <div className="text-xs text-emerald-700">Wapas Mila</div>
+                        <div className="text-lg font-black text-emerald-900">₹{fmt(selectedCustomer.total_repaid)}</div>
+                      </div>
+                      <div className="bg-red-50 rounded-xl p-3">
+                        <div className="text-xs text-red-700">Baaki Hai</div>
+                        <div className="text-lg font-black text-red-900">₹{fmt(selectedCustomer.current_balance)}</div>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs md:text-sm">
+                        <thead>
+                          <tr className="bg-stone-50 border-b border-stone-200 font-semibold">
+                            <th className="p-2.5">Date</th>
+                            <th className="p-2.5">Type</th>
+                            <th className="p-2.5">Amount</th>
+                            <th className="p-2.5">Balance After</th>
+                            <th className="p-2.5">Note</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-stone-100">
+                          {customerLedger.map(row => (
+                            <tr key={row.id} className="hover:bg-stone-50">
+                              <td className="p-2.5 text-stone-500">{fmtDate(row.created_at)}</td>
+                              <td className="p-2.5">
+                                <span className={`font-bold ${row.entry_type === "credit_given" ? "text-amber-800" : "text-emerald-800"}`}>
+                                  {row.entry_type === "credit_given" ? "📒 Udhaar Diya" : "✅ Jama"}
+                                </span>
+                              </td>
+                              <td className="p-2.5 font-bold">₹{fmt(row.amount)}</td>
+                              <td className="p-2.5 font-extrabold text-amber-900">₹{fmt(row.balance_after)}</td>
+                              <td className="p-2.5 text-stone-500">{row.note || "—"}</td>
+                            </tr>
+                          ))}
+                          {customerLedger.length === 0 && (
+                            <tr><td colSpan={5} className="p-6 text-center text-stone-400">Koi entry nahi</td></tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ============================================================
+                TAB: INVENTORY
+            ============================================================ */}
+            {activeTab === "inventory" && (
+              <div className="bg-white rounded-3xl p-5 shadow-sm border border-stone-200 space-y-4 animate-fade-in">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xl font-bold text-stone-900">📦 Dukaan Ka Stock</h2>
+                  {lowStockCount > 0 && (
+                    <span className="bg-red-100 text-red-800 text-xs font-bold px-3 py-1 rounded-full">{lowStockCount} Low Stock!</span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                  {inventory.map(item => {
+                    const isLow = item.stock_quantity <= item.min_stock_threshold;
+                    const pct = Math.min(100, (item.stock_quantity / Math.max(item.min_stock_threshold * 3, 1)) * 100);
+                    return (
+                      <div key={item.id} className={`p-4 rounded-2xl border ${isLow ? "bg-red-50 border-red-200" : "bg-stone-50 border-stone-200"}`}>
+                        <div className="flex justify-between items-center mb-2">
+                          <h4 className="font-bold text-stone-900">{item.name}</h4>
+                          {isLow && <span className="text-[10px] font-bold text-red-600 bg-red-100 px-2 py-0.5 rounded-full">⚠️ Low Stock!</span>}
+                        </div>
+                        <div className="text-xs text-stone-400 mb-2">{item.category}</div>
+                        {/* Stock bar */}
+                        <div className="h-1.5 bg-stone-200 rounded-full mb-2 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${isLow ? "bg-red-500" : "bg-emerald-500"}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="flex justify-between items-center text-xs">
+                          <span className="text-stone-500">Buy: ₹{item.purchase_price} | Sell: ₹{item.selling_price}</span>
+                          <span className={`font-black text-sm ${isLow ? "text-red-700" : "text-stone-900"}`}>
+                            {item.stock_quantity} {item.unit}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-stone-400 mt-1">Min threshold: {item.min_stock_threshold} {item.unit}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================
+                TAB: REPORTS with WEEKLY CHART
+            ============================================================ */}
+            {activeTab === "reports" && (
+              <div className="space-y-5 animate-fade-in">
+                {/* Summary Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {[
+                    { label: "Aaj Ki Bikri", val: metrics.today_sales, color: "text-emerald-950", bg: "bg-emerald-50 border-emerald-200", icon: "💰" },
+                    { label: "Aaj Ka Kharcha", val: metrics.today_expenses, color: "text-red-950", bg: "bg-red-50 border-red-200", icon: "🛒" },
+                    { label: "Market Mein Udhaar", val: metrics.total_udhaar, color: "text-amber-950", bg: "bg-amber-50 border-amber-200", icon: "📒" }
+                  ].map((s, i) => (
+                    <div key={i} className={`p-5 rounded-2xl border ${s.bg}`}>
+                      <div className="flex items-center gap-2 mb-2">
+                        <span className="text-xl">{s.icon}</span>
+                        <div className="text-xs font-semibold text-stone-500 uppercase">{s.label}</div>
+                      </div>
+                      <div className={`text-3xl font-black ${s.color}`}>₹{fmt(s.val)}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Weekly Chart */}
+                <div className="bg-white rounded-3xl p-6 shadow-sm border border-stone-200">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-lg font-bold text-stone-900">📊 Pichle 7 Din Ki Bikri aur Kharcha</h3>
+                    <div className="flex items-center gap-3 text-xs text-stone-500">
+                      <span className="flex items-center gap-1"><span className="w-3 h-3 bg-emerald-500 rounded inline-block"></span>Bikri</span>
+                      <span className="flex items-center gap-1"><span className="w-3 h-3 bg-red-400 rounded inline-block"></span>Kharcha</span>
+                    </div>
+                  </div>
+                  {transactions.length === 0 ? (
+                    <div className="h-48 flex items-center justify-center text-stone-400 text-sm">
+                      Koi transaction nahi mila. Voice se kuch record karein!
+                    </div>
+                  ) : (
+                    <WeeklyBarChart transactions={transactions} />
+                  )}
+                </div>
+
+                {/* Profit Analysis */}
+                <div className="bg-white rounded-3xl p-6 shadow-sm border border-stone-200">
+                  <h3 className="text-lg font-bold text-stone-900 mb-4">💡 Hisaab-Kitaab (Profit Analysis)</h3>
+                  <div className="space-y-3">
+                    {[
+                      { label: "Aaj Ki Bikri", val: metrics.today_sales, color: "bg-emerald-500", max: metrics.today_sales + metrics.today_expenses },
+                      { label: "Aaj Ka Kharcha", val: metrics.today_expenses, color: "bg-red-500", max: metrics.today_sales + metrics.today_expenses },
+                      { label: "Anumanit Munafa", val: metrics.estimated_profit, color: metrics.estimated_profit >= 0 ? "bg-blue-500" : "bg-red-700", max: metrics.today_sales }
+                    ].map((item, i) => (
+                      <div key={i}>
+                        <div className="flex justify-between text-sm mb-1">
+                          <span className="font-medium text-stone-700">{item.label}</span>
+                          <span className="font-black text-stone-900">₹{fmt(item.val)}</span>
+                        </div>
+                        <div className="h-2 bg-stone-100 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full ${item.color} rounded-full transition-all duration-700`}
+                            style={{ width: `${item.max > 0 ? Math.min(100, Math.abs(item.val) / item.max * 100) : 0}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Inventory Value */}
+                <div className="bg-white rounded-3xl p-6 shadow-sm border border-stone-200">
+                  <h3 className="text-lg font-bold text-stone-900 mb-4">📦 Stock Ki Jankari</h3>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div className="bg-stone-50 rounded-xl p-3 text-center">
+                      <div className="text-xs text-stone-500">Total Products</div>
+                      <div className="text-2xl font-black text-stone-900">{inventory.length}</div>
+                    </div>
+                    <div className="bg-red-50 rounded-xl p-3 text-center">
+                      <div className="text-xs text-red-700">Low Stock</div>
+                      <div className="text-2xl font-black text-red-900">{lowStockCount}</div>
+                    </div>
+                    <div className="bg-emerald-50 rounded-xl p-3 text-center">
+                      <div className="text-xs text-emerald-700">Stock Value (Cost)</div>
+                      <div className="text-xl font-black text-emerald-900">
+                        ₹{fmt(inventory.reduce((s, i) => s + (Number(i.purchase_price||0) * Number(i.stock_quantity||0)), 0))}
+                      </div>
+                    </div>
+                    <div className="bg-blue-50 rounded-xl p-3 text-center">
+                      <div className="text-xs text-blue-700">Total Customers</div>
+                      <div className="text-2xl font-black text-blue-900">{customers.length}</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Gemini API Setup Banner */}
+                <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-3xl p-5 border border-blue-200">
+                  <div className="flex items-start gap-3">
+                    <span className="text-2xl">🤖</span>
+                    <div>
+                      <h4 className="font-bold text-blue-900 mb-1">Gemini AI Enable Karein (Optional)</h4>
+                      <p className="text-xs text-blue-700 mb-3">
+                        Abhi app Rule-Based AI use kar raha hai. Gemini API key add karne se aur bhi smart voice understanding milegi.
+                      </p>
+                      <div className="bg-blue-900/10 rounded-xl p-3 font-mono text-xs text-blue-800 mb-2 select-all">
+                        GEMINI_API_KEY=your_key_here
+                      </div>
+                      <p className="text-xs text-blue-600">
+                        📁 File: <code className="bg-blue-100 px-1 rounded">.env</code> in your project root → Restart server
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+
+          {/* ===== BOTTOM NAV (Mobile) ===== */}
+          <nav className="bottom-nav md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-stone-200 flex justify-around items-center px-2 py-2 shadow-lg">
+            {[
+              { id: "home", icon: "🎙️", label: "Voice" },
+              { id: "transactions", icon: "📋", label: "Khata" },
+              { id: "customers", icon: "👥", label: "Udhaar" },
+              { id: "inventory", icon: "📦", label: "Stock" },
+              { id: "reports", icon: "📊", label: "Reports" }
+            ].map(tab => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl transition relative ${
+                  activeTab === tab.id ? "text-emerald-800" : "text-stone-400"
+                }`}
+              >
+                <span className="text-xl">{tab.icon}</span>
+                <span className="text-[10px] font-semibold">{tab.label}</span>
+                {tab.id === "inventory" && lowStockCount > 0 && (
+                  <span className="absolute top-0 right-0 w-4 h-4 bg-red-500 text-white rounded-full text-[8px] flex items-center justify-center font-bold">{lowStockCount}</span>
+                )}
+                {activeTab === tab.id && <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-5 h-0.5 bg-emerald-700 rounded-full" />}
+              </button>
+            ))}
+          </nav>
+
+          <footer className="hidden md:block bg-white border-t border-stone-200 py-3 text-center text-xs text-stone-500">
+            DukaanDost • Bolo apni dukaan se, sambhalo apna business. &nbsp;|&nbsp; Made with ❤️ for Indian Shopkeepers
+          </footer>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<DukaanDostApp />);
+  </script>
+
+  <!-- PWA Service Worker Registration -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/pwa/sw.js', { scope: '/' })
+          .then(reg => console.log('[DukaanDost] Service Worker registered, scope:', reg.scope))
+          .catch(err => console.warn('[DukaanDost] SW registration failed:', err));
+      });
+    }
+  </script>
+</body>
+</html>

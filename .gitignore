@@ -1,0 +1,80 @@
+# =============================================
+# DukaanDost - .gitignore
+# =============================================
+
+# --- Secrets & Environment ---
+.env
+*.env.local
+*.env.production
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyc
+*.pyo
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.venv/
+venv/
+env/
+pip-log.txt
+
+# --- Database (don't commit real data) ---
+*.db
+*.sqlite
+*.sqlite3
+dukaandost.db
+
+# --- Node / Frontend ---
+node_modules/
+.next/
+frontend/.next/
+frontend/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+*.tsbuildinfo
+
+# frontend/dist is the actual served app — DO commit it
+# (it's a hand-crafted standalone HTML, not a build output)
+
+# --- Testing & Cache ---
+.pytest_cache/
+__pycache__/
+*.pyc
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+*.cover
+
+# --- OS Files ---
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+
+# --- IDE ---
+.idea/
+.vscode/
+*.suo
+*.user
+*.sln.docstates
+
+# --- Logs ---
+*.log
+logs/
+
+# --- Keep these (important!) ---
+# frontend/dist/index.html  → DO commit this (it's the app)
+# frontend/dist/manifest.json → DO commit
+# frontend/dist/sw.js → DO commit
+# frontend/dist/icon-*.png → DO commit
+# .env.example → DO commit (no real secrets)
